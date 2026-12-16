@@ -75,7 +75,7 @@
     // January 5, 2026 / Jan. 5th 2026
     { re: new RegExp(`\\b${MONTH_RE}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'), f: (m) => iso(+m[3], MONTHS[m[1].toLowerCase().replace('.', '')], +m[2]) },
     // 5 January 2026 / 5th day of January, 2026
-    { re: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:day\\s+of\\s+)?${MONTH_RE},?\\s+(\\d{4})\\b`, 'gi'), f: (m) => iso(+m[3], MONTHS[m[2].toLowerCase().replace('.', '')], +m[1]) },
+    { re: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:day\\s+of\\s+|of\\s+)?${MONTH_RE},?\\s+(\\d{4})\\b`, 'gi'), f: (m) => iso(+m[3], MONTHS[m[2].toLowerCase().replace('.', '')], +m[1]) },
     // 2026-01-05
     { re: /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, f: (m) => iso(+m[1], +m[2], +m[3]) },
     // 05/01/2026 or 05.01.2026 or 05-01-2026
@@ -170,7 +170,7 @@
       if (/(?:^|\n)\s*(?:\d+\.\s*)?(?:TERM|Term|TENURE|Tenure|DURATION|Duration|VALIDITY|Validity)(?:\s+(?:AND|and)\s+\w+)?\s*[:.]?\s*\n/.test(before)) score += 4;
       if (/\b(agreement|contract|mou)\b/i.test(near)) score += 2;
       if (/\b(from\s+the\s+(?:date|effective)|commencement|date\s+of\s+(?:signing|execution))\b/i.test(afterOwn)) score += 2;
-      if (/\b(insurance|confidential|after\s+(?:the\s+)?(?:termination|expiry|expiration)|surviv|warrant|notice|interest|invoice|within|probation|training|stay|visa|salary|leave)\b/i.test(near)) score -= 8;
+      if (/\b(insurance|confidential|after\s+(?:the\s+|its\s+|such\s+)?(?:termination|expiry|expiration)|solicit|surviv|warrant|notice|interest|invoice|within|probation|training|stay|visa|salary|leave)\b/i.test(near)) score -= 8;
       if (score >= 4 && (!best || score > best.score)) {
         const unit = m[2].toLowerCase();
         const from = after.match(/^\s*(from\s+the\s+date\s+of\s+(?:signing|execution)|from\s+the\s+effective\s+date)/i);
@@ -181,9 +181,12 @@
   }
 
   function findNotice(text) {
-    const re = new RegExp(`\\b${NUM_WORD}\\s*(?:\\(\\s*[\\w-]+\\s*\\)\\s*)?(?:calendar\\s+|working\\s+|business\\s+|clear\\s+)?(day|month)s?['’]?\\s*(?:\\(\\s*[\\w-]+\\s*\\)\\s*)?(?:prior\\s+|advance\\s+)?(?:written\\s+)?notice`, 'i');
+    const re = new RegExp(`\\b${NUM_WORD}\\s*(?:\\(\\s*[\\w-]+\\s*\\)\\s*)?[\\s-]?(?:calendar\\s+|working\\s+|business\\s+|clear\\s+)?(day|month)s?['’]?\\s*(?:\\(\\s*[\\w -]+\\s*\\)\\s*)?(?:prior\\s+|advance\\s+)?(?:written\\s+)?notice`, 'i');
     const m = text.match(re);
     if (!m) return null;
+    // "1-month (30 days) notice": trust the days in brackets
+    const days = m[0].match(/\(\s*(\d+)\s*(?:calendar\s+|working\s+)?days?\s*\)/i);
+    if (days) return +days[1];
     const n = toNum(m[1]);
     if (!n) return null;
     return m[2].toLowerCase() === 'month' ? n * 30 : n;
@@ -222,7 +225,10 @@
       const amt = m[0].replace(/\s+/g, ' ').trim();
       const near = before.slice(-120);
       const score = /(total\s+(?:contract\s+)?(?:value|price|amount|consideration)|contract\s+(?:value|price|sum)|consideration\s+of|aggregate\s+(?:value|amount))/.test(near) ? 3 : 0;
-      if (score > valueScore) { value = amt; valueScore = score; }
+      const per = /(monthly|per\s+month|a\s+month)/.test(near + flat.slice(m.index, m.index + 60).toLowerCase()) ? ' per month'
+        : /(per\s+(?:hour|session|class)|hourly)/.test(near + flat.slice(m.index, m.index + 60).toLowerCase()) ? ' per ' + ((near + flat.slice(m.index, m.index + 60).toLowerCase()).match(/hour|session|class/) || ['hour'])[0] : '';
+      const pay = /(remunerat\w*|retainer|salary|honorarium|(?:monthly|hourly|fixed)\s+(?:rate|fee))[^.]{0,60}$/.test(near) ? 2 : 0;
+      if (Math.max(score, pay) > valueScore) { value = amt + (pay && !score ? per : ''); valueScore = Math.max(score, pay); }
       if (/(fee|charge|payment|pay|price|cost|commission|rate|remuneration|compensation|refundable|amount|invoice|rent)/.test(before) || score) {
         const s = sentenceAround(flat, m.index, m.index + m[0].length).replace(/^(?:which\s+is\s+|and\s+)/i, '');
         if (!fees.includes(s)) fees.push(s);
@@ -235,7 +241,7 @@
   // ---------- parties ----------
 
   const OUR_COMPANY = /\b(TMC|(?:The\s+)?Migration\s+Company|Edmove)\b/i;
-  const CO_SUFFIX = '(?:Private\\s+Limited|Pvt\\.?\\s*Ltd\\.?|Limited|LLP|Ltd\\.?|Inc\\.?|LLC|GmbH|Corporation|Corp\\.)';
+  const CO_SUFFIX = '(?:Private\\s+Limited|PRIVATE\\s+LIMITED|Pvt\\.?\\s*Ltd\\.?|PVT\\.?\\s*LTD\\.?|Limited|LIMITED|LLP|Ltd\\.?|LTD\\.?|Inc\\.?|LLC|GmbH|Corporation|CORPORATION|Corp\\.)';
   const NAME_RE = new RegExp(`((?:[A-Z][\\w&.'’-]*)(?:[ \\t]+(?:[A-Z][\\w&.'’-]*|and|of|&|for)){0,8}[ \\t]+${CO_SUFFIX})`, 'g');
   const NOT_NAME = /^(?:the|m\/s\.?|and|between|by|partner|party|first|second|client|company|vendor|a|an|this|agreement)\s+/i;
 
@@ -247,7 +253,7 @@
 
   function findPartiesByName(text) {
     const end = text.search(/\b(?:WHEREAS|Whereas|INTRODUCTION|RECITALS|Recitals|NOW,?\s+THEREFORE|1\.\s+[A-Z])/);
-    const head = text.slice(0, end > 200 ? Math.min(end, 6000) : 4000);
+    const head = text.slice(0, end > 200 ? Math.min(end, 6000) : 4000).replace(/\s*\n\s*(?=[A-Z(])/g, (nl, i, all) => (/[A-Z]$/.test(all.slice(0, i)) ? ' ' : nl));
     const names = [];
     let m;
     NAME_RE.lastIndex = 0;
@@ -260,14 +266,15 @@
       // "X Pvt Ltd and Y Pvt Ltd" / "The Migration Company and Y Ltd" in one run of capitals is two parties,
       // but "Edmove Smarter Migration and Skilling Solutions Private Limited" is one
       let cur = '';
-      for (const piece of m[1].split(/\s+and\s+/)) {
+      for (const piece of m[1].split(/\s+and\s+/)) { // lower-case "and" only: "… MIGRATION AND SKILLING …" is one name
         cur = cur ? `${cur} and ${piece}` : piece;
         if (new RegExp(`${CO_SUFFIX}$`).test(cur) || /\bmigration\s+company$/i.test(cur)) { addName(cur); cur = ''; }
       }
       if (cur) addName(cur);
     }
     function addName(raw) {
-      const n = cleanParty(raw);
+      let n = cleanParty(raw);
+      if (mostlyCaps(n)) n = titleCase(n);
       if (n.split(' ').length < 2 || /^(?:Companies|Company|Private|Pvt|Limited)\b/.test(n)) return;
       const key = n.toLowerCase().replace(/\s+(?:private\s+limited|pvt\.?\s*ltd\.?|limited|ltd\.?)$/, '');
       const dup = names.find((x) => x.key.startsWith(key) || key.startsWith(x.key));
@@ -302,6 +309,9 @@
     const re = /\b(?:Mr|Ms|Mrs|Miss|Dr|Shri|Smt|Kumari)\.?\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})/g;
     let m;
     while ((m = re.exec(head))) if (!out.includes(m[1])) out.push(m[1]);
+    const flatHead = head.replace(/\s+/g, ' ');
+    const role = /(?:^|\band\b|\bbetween\b|[:;]|\))\s*,?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3})\s*,(?:(?!\bhereinafter\b).){0,220}?\bhereinafter\s+(?:referred\s+to\s+as|called)\s+(?:the\s+)?[“"'‘]?(?:the\s+)?(Consultant|Trainer|Teacher|Tutor|Instructor|Faculty|Freelancer|Contractor|Vendor|Partner|Service\s+Provider|Associate)/g;
+    while ((m = role.exec(flatHead))) if (!out.includes(m[1]) && !OUR_COMPANY.test(m[1])) out.push(m[1]);
     return out.slice(0, 2);
   }
 
@@ -516,7 +526,7 @@
       effectiveDate,
       endDate,
       endCalculated,
-      tenure: term ? term.text : '',
+      tenure: term ? term.text : !endDate && /\b(?:continue|remain\s+in\s+(?:full\s+)?(?:force|effect))\s+(?:until|unless)\s+(?:and\s+unless\s+)?terminated\b/i.test(flat) ? 'Open-ended (runs until terminated)' : '',
       noticeDays: findNotice(flat) || '',
       renewal: findRenewal(flat),
       governingLaw: findLaw(flat),
